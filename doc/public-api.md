@@ -5,11 +5,11 @@ What SharpDTLS exposes is written down, and a removal from it does not build unt
 - **The API files.** `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` in `src/SharpDTLS` list
   every public type and member that all three target frameworks share. What only some of them offer
   is in `src/SharpDTLS/PublicAPI/<framework>/`: the `Span` and `Memory` overrides of `TlsStream` that
-  net8.0 and net10.0 have and netstandard2.0's `Stream` does not. Shipped is the API as released;
+  net10.0 and net11.0 have and netstandard2.0's `Stream` does not. Shipped is the API as released;
   Unshipped is what changed since. A public symbol missing from them is a warning, RS0016, until it is
   listed - an addition breaks no one - and a listed one that is gone fails the build with RS0017.
 - **Package validation.** The package being built is checked for its target frameworks agreeing
-  with one another: what netstandard2.0 offers, net8.0 and net10.0 have to offer too. Once SharpDTLS
+  with one another: what netstandard2.0 offers, net10.0 and net11.0 have to offer too. Once SharpDTLS
   has a release, it is compared with that release as well, and every binary or source breaking
   change fails the build with a CP error.
 
