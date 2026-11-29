@@ -451,7 +451,7 @@ namespace SharpDTLS.Protocol12
                     }
                     finally
                     {
-                        RecordBuffers.Pool.Return(inner, clearArray: true);
+                        RecordBuffers.ReturnPlaintext(inner, plaintext.Length + 1);
                     }
                     fragmentLength = cipher.FragmentLength(plaintext.Length + 1);
                     contentType = Tls12Cid;

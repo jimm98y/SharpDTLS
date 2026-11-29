@@ -536,7 +536,7 @@ namespace SharpDTLS
             // On a stream an empty record carries nothing: a peer may send a few, not an endless run of them.
             if (length == 0 && IsReliableTransport)
             {
-                RecordBuffers.Pool.Return(rented, clearArray: true);
+                RecordBuffers.ReturnPlaintext(rented, length);
                 CountEmptyRecord();
                 return;
             }
@@ -705,8 +705,11 @@ namespace SharpDTLS
                 }
                 finally
                 {
-                    if (next.Rented)
-                        RecordBuffers.Pool.Return(next.Buffer, clearArray: true);
+                    // the plaintext delivered cleared, of its length; a record sent of the wire's bytes as they are
+                    if (next.Rented && next.IsData)
+                        RecordBuffers.ReturnPlaintext(next.Buffer, next.Length);
+                    else if (next.Rented)
+                        RecordBuffers.ReturnProtected(next.Buffer);
                 }
             }
         }
