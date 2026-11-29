@@ -99,7 +99,8 @@ namespace SharpDTLS
             }
             finally
             {
-                RecordBuffers.Pool.Return(buffer, clearArray: true);
+                // a record as it goes on the wire
+                RecordBuffers.ReturnProtected(buffer);
             }
 #endif
             stream.Flush();
