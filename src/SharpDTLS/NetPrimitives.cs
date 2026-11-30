@@ -123,5 +123,57 @@ namespace SharpDTLS
 
         public void Dispose() => _hash.Dispose();
     }
+
+    /// <summary>
+    /// AES of .NET's, of the processor's instructions, of one block - of a zero IV the block cipher itself, as the record
+    /// number mask of DTLS 1.3 has it (RFC 9147 4.2.3), of every record sent and received - of a transform kept of the key,
+    /// of no allocation. Of BouncyCastle's, of AES-NI alone and of software elsewhere, as of ARM64. CBC of more, of the CBC
+    /// suites of DTLS 1.2, of BouncyCastle's as before: .NET's one-shot CBC allocates of each call on .NET 10, and a block of
+    /// a call to the transform each is of a call of the platform of each 16 bytes. Not thread-safe, as the interface has it.
+    /// </summary>
+    internal sealed class NetAesBlockCipher : ITlsBlockCipher, IDisposable
+    {
+        private readonly Aes _aes;
+        private readonly ITlsBlockCipher _cbc;
+        private ICryptoTransform _encryptBlock;
+        private readonly byte[] _in = new byte[16], _out = new byte[16];
+
+        public NetAesBlockCipher(ReadOnlySpan<byte> key)
+        {
+            _aes = Aes.Create();
+            _aes.Key = key.ToArray();
+            _cbc = BcPrimitives.BlockCipher(TlsBlockCipherAlgorithm.Aes, key);
+        }
+
+        public int BlockSize => 16;
+
+        public void EncryptCbc(ReadOnlySpan<byte> iv, ReadOnlySpan<byte> input, Span<byte> output)
+        {
+            if (input.Length == 16)
+            {
+                // of one block: the block XOR the IV, of the mask's a zero IV, through the block cipher
+                for (int i = 0; i < 16; i++)
+                    _in[i] = (byte)(input[i] ^ iv[i]);
+                if (_encryptBlock == null)
+                {
+                    _aes.Mode = CipherMode.ECB;
+                    _aes.Padding = PaddingMode.None;
+                    _encryptBlock = _aes.CreateEncryptor();
+                }
+                _encryptBlock.TransformBlock(_in, 0, 16, _out, 0);
+                _out.AsSpan().CopyTo(output);
+                return;
+            }
+            _cbc.EncryptCbc(iv, input, output);
+        }
+
+        public void DecryptCbc(ReadOnlySpan<byte> iv, ReadOnlySpan<byte> input, Span<byte> output) => _cbc.DecryptCbc(iv, input, output);
+
+        public void Dispose()
+        {
+            _encryptBlock?.Dispose();
+            _aes.Dispose();
+        }
+    }
 #endif
 }
