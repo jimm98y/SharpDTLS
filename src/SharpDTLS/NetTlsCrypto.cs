@@ -142,6 +142,15 @@ namespace SharpDTLS
             => base.CreateAead(algorithm, key);
 #endif
 
+        // AES of .NET's on .NET 8+ of one block: of DTLS 1.3's record number mask, of every record; CBC of more, and the
+        // other ciphers, of BouncyCastle
+        public override ITlsBlockCipher CreateBlockCipher(TlsBlockCipherAlgorithm algorithm, ReadOnlySpan<byte> key)
+#if NETCOREAPP
+            => algorithm == TlsBlockCipherAlgorithm.Aes ? new NetAesBlockCipher(key) : base.CreateBlockCipher(algorithm, key);
+#else
+            => base.CreateBlockCipher(algorithm, key);
+#endif
+
         public override ITlsHash CreateHash(TlsHashAlgorithm hash)
 #if NETCOREAPP
             => new NetHash(hash, default, hmac: false);
