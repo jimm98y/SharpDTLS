@@ -276,6 +276,79 @@ namespace SharpDTLS.Tests
             Assert.AreEqual(group, ((Protocol13.Tls13ServerConnection)server.Connections.Single()).NegotiatedGroup);
         }
 
+        // a certificate of no key of its own, and its key apart, as one made of a key need not copy it to the certificate
+        private static (X509Certificate2 Certificate, AsymmetricAlgorithm Key) Unkeyed(bool ecdsa, string subject)
+        {
+            AsymmetricAlgorithm key = ecdsa ? ECDsa.Create(ECCurve.NamedCurves.nistP256) : RSA.Create(2048);
+            var request = ecdsa
+                ? new CertificateRequest(subject, (ECDsa)key, HashAlgorithmName.SHA256)
+                : new CertificateRequest(subject, (RSA)key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            var generator = ecdsa ? X509SignatureGenerator.CreateForECDsa((ECDsa)key) : X509SignatureGenerator.CreateForRSA((RSA)key, RSASignaturePadding.Pkcs1);
+            var certificate = request.Create(request.SubjectName, generator, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1), new byte[] { 1, 2, 3, 4, 5, 6, 7, 8 });
+            Assert.IsFalse(certificate.HasPrivateKey);
+            return (certificate, key);
+        }
+
+        /// <summary>
+        /// A certificate and its key given apart, over DTLS 1.2 and 1.3 and both ways: of NetTlsCrypto the key signed with as
+        /// it is, of BouncyCastle's exported.
+        /// </summary>
+        [TestMethod]
+        [DataRow(true, DtlsVersion.Dtls12, true)]
+        [DataRow(true, DtlsVersion.Dtls13, true)]
+        [DataRow(false, DtlsVersion.Dtls12, true)]
+        [DataRow(false, DtlsVersion.Dtls13, true)]
+        [DataRow(true, DtlsVersion.Dtls12, false)]
+        [DataRow(true, DtlsVersion.Dtls13, false)]
+        public void AKeyGivenWithTheCertificate(bool ecdsa, ushort version, bool netCrypto)
+        {
+            var (serverCertificate, serverKey) = Unkeyed(ecdsa, "CN=server.given.test");
+            var (clientCertificate, clientKey) = Unkeyed(ecdsa, "CN=client.given.test");
+            using (serverKey)
+            using (clientKey)
+            {
+                var (serverTransport, clientTransport) = MockTransportPair.Create();
+                X509Certificate2 seenByServer = null, seenByClient = null;
+                var server = new DtlsServer(serverTransport, new TransportCertificate(serverCertificate, serverKey))
+                {
+                    Crypto = netCrypto ? new NetTlsCrypto() : null,
+                    RequireClientCertificate = true,
+                    ClientCertificateValidator = (certificate, chain) => (seenByServer = certificate) != null,
+                };
+                var client = new DtlsClient(clientTransport)
+                {
+                    MaximumVersion = version,
+                    ClientCredentials = new TransportCertificate(clientCertificate, clientKey),
+                    Crypto = netCrypto ? new NetTlsCrypto() : null,
+                    ServerCertificateValidator = (certificate, chain) => (seenByClient = certificate) != null,
+                };
+                string received = null;
+                server.ApplicationDataReceived += (connection, data) => received = System.Text.Encoding.ASCII.GetString(data.ToArray());
+                client.HandshakeFinished += (_, _) => client.SendApplicationData(System.Text.Encoding.ASCII.GetBytes("ping"));
+                client.BeginHandshake();
+                Assert.IsTrue(System.Threading.SpinWait.SpinUntil(() => received != null, Timeout));
+                Assert.AreEqual("ping", received);
+                Assert.AreEqual(version, client.NegotiatedVersion);
+                Assert.AreEqual(serverCertificate.Thumbprint, seenByClient.Thumbprint);
+                Assert.AreEqual(clientCertificate.Thumbprint, seenByServer.Thumbprint);
+                client.Close();
+            }
+        }
+
+        [TestMethod]
+        public void AKeyNotTheCertificatesIsRefused()
+        {
+            var (certificate, key) = Unkeyed(ecdsa: true, "CN=one.test");
+            var (_, other) = Unkeyed(ecdsa: true, "CN=other.test");
+            using (key)
+            using (other)
+            {
+                Assert.ThrowsExactly<ArgumentException>(() => new TransportCertificate(certificate, other));
+                Assert.ThrowsExactly<ArgumentException>(() => new TransportCertificate(certificate, ECDiffieHellman.Create()));
+                Assert.IsNotNull(new TransportCertificate(certificate, key));
+            }
+        }
+
         [TestMethod]
         public void ACertificateWithoutItsKeyIsRefused()
         {

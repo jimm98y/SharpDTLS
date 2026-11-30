@@ -95,9 +95,12 @@ namespace SharpDTLS
             return rsa.ProcessBlock(preMasterSecret, 0, preMasterSecret.Length);
         }
 
-        /// <summary>The BouncyCastle private key of <paramref name="credentials"/>: of PKCS#8, or exported of the certificate once.</summary>
+        /// <summary>
+        /// The BouncyCastle private key of <paramref name="credentials"/>: of PKCS#8, or exported once of the key given with
+        /// the certificate, or of the certificate's own.
+        /// </summary>
         internal static AsymmetricKeyParameter PrivateKey(TransportCertificate credentials)
-            => credentials.BcPrivateKey ??= Export(credentials.Certificate);
+            => credentials.BcPrivateKey ??= credentials.NetPrivateKey != null ? Export(credentials.NetPrivateKey) : Export(credentials.Certificate);
 
         // The certificate's own key, which must be exportable.
         private static AsymmetricKeyParameter Export(X509Certificate2 certificate)
@@ -105,6 +108,28 @@ namespace SharpDTLS
 #if NETCOREAPP
             using AsymmetricAlgorithm key = (AsymmetricAlgorithm)certificate.GetRSAPrivateKey() ?? (AsymmetricAlgorithm)certificate.GetECDsaPrivateKey()
                 ?? certificate.GetDSAPrivateKey() ?? throw new CryptographicException("The certificate's key is not RSA, ECDSA or DSA.");
+            return Export(key);
+#else
+            using (var rsa = certificate.GetRSAPrivateKey())
+            {
+                if (rsa != null)
+                    return Export(rsa);
+            }
+            using (var ecdsa = certificate.GetECDsaPrivateKey())
+            {
+                if (ecdsa != null)
+                    return Export(ecdsa);
+            }
+            if (certificate.PrivateKey is DSA dsa)
+                return Export(dsa);
+            throw new CryptographicException("The certificate's key is not RSA, ECDSA or DSA.");
+#endif
+        }
+
+        // A key of .NET's, which must be exportable.
+        private static AsymmetricKeyParameter Export(AsymmetricAlgorithm key)
+        {
+#if NETCOREAPP
             try
             {
                 return PrivateKeyFactory.CreateKey(key.ExportPkcs8PrivateKey());
@@ -117,30 +142,28 @@ namespace SharpDTLS
                 return PrivateKeyFactory.DecryptKey(password.ToCharArray(), encrypted);
             }
 #else
-            using (var rsa = certificate.GetRSAPrivateKey())
+            switch (key)
             {
-                if (rsa != null)
+                case RSA rsa:
                 {
                     var p = rsa.ExportParameters(true);
                     return new RsaPrivateCrtKeyParameters(new BigInteger(1, p.Modulus), new BigInteger(1, p.Exponent), new BigInteger(1, p.D),
                         new BigInteger(1, p.P), new BigInteger(1, p.Q), new BigInteger(1, p.DP), new BigInteger(1, p.DQ), new BigInteger(1, p.InverseQ));
                 }
-            }
-            using (var ecdsa = certificate.GetECDsaPrivateKey())
-            {
-                if (ecdsa != null)
+                case ECDsa ecdsa:
                 {
                     var p = ecdsa.ExportParameters(true);
                     return new ECPrivateKeyParameters("EC", new BigInteger(1, p.D), Certificates.CurveOid(p.Curve));
                 }
+                case DSA dsa:
+                {
+                    var p = dsa.ExportParameters(true);
+                    return new DsaPrivateKeyParameters(new BigInteger(1, p.X),
+                        new DsaParameters(new BigInteger(1, p.P), new BigInteger(1, p.Q), new BigInteger(1, p.G)));
+                }
+                default:
+                    throw new CryptographicException("The key is not RSA, ECDSA or DSA.");
             }
-            if (certificate.PrivateKey is DSA dsa)
-            {
-                var p = dsa.ExportParameters(true);
-                return new DsaPrivateKeyParameters(new BigInteger(1, p.X),
-                    new DsaParameters(new BigInteger(1, p.P), new BigInteger(1, p.Q), new BigInteger(1, p.G)));
-            }
-            throw new CryptographicException("The certificate's key is not RSA, ECDSA or DSA.");
 #endif
         }
     }

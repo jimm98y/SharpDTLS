@@ -50,15 +50,19 @@ namespace SharpDTLS
                 _ => default,
             };
             bool pss = scheme is SignatureSchemes.RsaPssRsaeSha256 or SignatureSchemes.RsaPssRsaeSha384 or SignatureSchemes.RsaPssRsaeSha512;
+            // of a key given with the certificate, that key, not the caller's to dispose; else the certificate's, looked up
+            var given = credentials.NetPrivateKey;
             if (hash.Name != null && (pss || (scheme & 0xFF) == 1))
             {
-                using var rsa = credentials.Certificate.GetRSAPrivateKey();
+                using var owned = given == null ? credentials.Certificate.GetRSAPrivateKey() : null;
+                var rsa = given as RSA ?? owned;
                 if (rsa != null)
                     return rsa.SignData(content, hash, pss ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1);
             }
             else if (hash.Name != null && (scheme & 0xFF) == 3)
             {
-                using var ecdsa = credentials.Certificate.GetECDsaPrivateKey();
+                using var owned = given == null ? credentials.Certificate.GetECDsaPrivateKey() : null;
+                var ecdsa = given as ECDsa ?? owned;
                 if (ecdsa != null)
                 {
 #if NETCOREAPP
@@ -73,7 +77,8 @@ namespace SharpDTLS
 #if NETCOREAPP
             else if (hash.Name != null && (scheme & 0xFF) == 2)
             {
-                using var dsa = credentials.Certificate.GetDSAPrivateKey();
+                using var owned = given == null ? credentials.Certificate.GetDSAPrivateKey() : null;
+                var dsa = given as DSA ?? owned;
                 if (dsa != null)
                     return dsa.SignData(content, hash, DSASignatureFormat.Rfc3279DerSequence);
             }
@@ -85,7 +90,8 @@ namespace SharpDTLS
         public override byte[] Agree(TransportCertificate credentials, byte[] peerPublicKey)
         {
 #if NETCOREAPP
-            using var ecdh = OwnKey(credentials) ? credentials.Certificate.GetECDiffieHellmanPrivateKey() : null;
+            // of a key given with the certificate, an ECDSA key: BouncyCastle's of it, exported
+            using var ecdh = OwnKey(credentials) && credentials.NetPrivateKey == null ? credentials.Certificate.GetECDiffieHellmanPrivateKey() : null;
             if (ecdh != null)
             {
                 var curve = ecdh.ExportParameters(false).Curve;
@@ -114,7 +120,8 @@ namespace SharpDTLS
 
         public override byte[] DecryptPreMasterSecret(TransportCertificate credentials, byte[] encrypted)
         {
-            using var rsa = OwnKey(credentials) ? credentials.Certificate.GetRSAPrivateKey() : null;
+            using var owned = OwnKey(credentials) && credentials.NetPrivateKey == null ? credentials.Certificate.GetRSAPrivateKey() : null;
+            var rsa = OwnKey(credentials) ? credentials.NetPrivateKey as RSA ?? owned : null;
             if (rsa == null)
                 return base.DecryptPreMasterSecret(credentials, encrypted);
             try
@@ -157,17 +164,19 @@ namespace SharpDTLS
             bool pss = scheme is SignatureSchemes.RsaPssRsaeSha256 or SignatureSchemes.RsaPssRsaeSha384 or SignatureSchemes.RsaPssRsaeSha512;
             if (hash.Name != null && (pss || (scheme & 0xFF) == 1 || (scheme & 0xFF) == 3))
             {
-                var key = PublicKey.CreateFromSubjectPublicKeyInfo(subjectPublicKeyInfo, out _);
                 try
                 {
                     if ((scheme & 0xFF) == 3)
                     {
-                        using var ecdsa = key.GetECDsaPublicKey();
-                        if (ecdsa != null)
-                            return ecdsa.VerifyData(content, signature, hash, DSASignatureFormat.Rfc3279DerSequence);
+                        // of the key imported to an ECDsa of its own, not of a PublicKey made of it first: of Windows, a
+                        // third of the CPU of each, of a provider opened of the PublicKey's besides
+                        using var ecdsa = ECDsa.Create();
+                        ecdsa.ImportSubjectPublicKeyInfo(subjectPublicKeyInfo, out _);
+                        return ecdsa.VerifyData(content, signature, hash, DSASignatureFormat.Rfc3279DerSequence);
                     }
                     else
                     {
+                        var key = PublicKey.CreateFromSubjectPublicKeyInfo(subjectPublicKeyInfo, out _);
                         using var rsa = key.GetRSAPublicKey();
                         if (rsa != null)
                             return rsa.VerifyData(content, signature, hash, pss ? RSASignaturePadding.Pss : RSASignaturePadding.Pkcs1);
@@ -256,8 +265,10 @@ namespace SharpDTLS
         }
 #endif
 
-        // The certificate holds the key, and BouncyCastle has none of it: of PKCS#8, or of the engines' key pairs.
+        // The key is .NET's - the certificate's own, or given with it - and BouncyCastle has none of it: of PKCS#8, or of the
+        // engines' key pairs.
         private static bool OwnKey(TransportCertificate credentials)
-            => credentials.Certificate != null && credentials.Certificate.HasPrivateKey && !credentials.HasPkcs8PrivateKey && credentials.KeyPair == null;
+            => credentials.NetPrivateKey != null
+                || (credentials.Certificate != null && credentials.Certificate.HasPrivateKey && !credentials.HasPkcs8PrivateKey && credentials.KeyPair == null);
     }
 }

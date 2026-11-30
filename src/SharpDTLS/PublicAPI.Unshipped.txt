@@ -29,6 +29,7 @@ SharpDTLS.BouncyCastleTlsCrypto.BouncyCastleTlsCrypto() -> void
 SharpDTLS.TransportCertificate.Certificate.get -> System.Security.Cryptography.X509Certificates.X509Certificate2
 SharpDTLS.TransportCertificate.TransportCertificate(System.Security.Cryptography.X509Certificates.X509Certificate2 certificate, byte[] pkcs8PrivateKey, System.Collections.Generic.IList<System.Security.Cryptography.X509Certificates.X509Certificate2> intermediateCertificates = null) -> void
 SharpDTLS.TransportCertificate.TransportCertificate(System.Security.Cryptography.X509Certificates.X509Certificate2 certificate, System.Collections.Generic.IList<System.Security.Cryptography.X509Certificates.X509Certificate2> intermediateCertificates = null) -> void
+SharpDTLS.TransportCertificate.TransportCertificate(System.Security.Cryptography.X509Certificates.X509Certificate2 certificate, System.Security.Cryptography.AsymmetricAlgorithm privateKey, System.Collections.Generic.IList<System.Security.Cryptography.X509Certificates.X509Certificate2> intermediateCertificates = null) -> void
 SharpDTLS.TransportCertificate.IntermediateCertificates.get -> System.Collections.Generic.IList<System.Security.Cryptography.X509Certificates.X509Certificate2>
 SharpDTLS.TransportCertificate.ExportPkcs8PrivateKey() -> byte[]
 SharpDTLS.CertificateSelectionContext.CertificateAuthorities.get -> System.Collections.Generic.IReadOnlyList<System.Security.Cryptography.X509Certificates.X500DistinguishedName>
