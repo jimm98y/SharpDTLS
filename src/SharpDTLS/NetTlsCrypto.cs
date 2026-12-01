@@ -32,8 +32,9 @@ namespace SharpDTLS
     /// exportable (the Windows certificate store, a TPM, smart cards, HSMs). What .NET has no key for (PKCS#8 keys, Ed25519,
     /// Ed448, DH) and the MD5 || SHA-1 RSA signature of TLS 1.0/1.1 are left to <see cref="BouncyCastleTlsCrypto"/>. RSA key transport is the platform's PKCS#1 v1.5 decryption, whose failures may
     /// take longer than successes; prefer the ECDHE and DHE cipher suites, as the defaults do.
-    /// On .NET 8 and later, records are protected by .NET's AES-GCM, AES-CCM and ChaCha20-Poly1305 where the platform has
-    /// them, which allocate nothing per record, and hashed by .NET's hashes and HMACs.
+    /// Records are hashed by .NET's hashes and HMACs, and DTLS 1.3's record numbers masked by .NET's AES, on every target;
+    /// on .NET 8 and later, protected by .NET's AES-GCM, AES-CCM and ChaCha20-Poly1305 where the platform has them, which
+    /// allocate nothing per record.
     /// </summary>
     public class NetTlsCrypto : BouncyCastleTlsCrypto
     {
@@ -68,13 +69,12 @@ namespace SharpDTLS
 #if NETCOREAPP
                     return ecdsa.SignData(content, hash, DSASignatureFormat.Rfc3279DerSequence);
 #else
-                    // IEEE P1363 r || s, as TLS has it: a DER SEQUENCE of the two INTEGERs
-                    byte[] rs = ecdsa.SignData(content, hash);
-                    return DerSignature(rs.AsSpan(0, rs.Length / 2), rs.AsSpan(rs.Length / 2));
+                    return Der(ecdsa.SignData(content, hash));
 #endif
                 }
             }
 #if NETCOREAPP
+            // of .NET Standard 2.0, no GetDSAPrivateKey
             else if (hash.Name != null && (scheme & 0xFF) == 2)
             {
                 using var owned = given == null ? credentials.Certificate.GetDSAPrivateKey() : null;
@@ -142,28 +142,14 @@ namespace SharpDTLS
             => base.CreateAead(algorithm, key);
 #endif
 
-        // AES of .NET's on .NET 8+ of one block: of DTLS 1.3's record number mask, of every record; CBC of more, and the
-        // other ciphers, of BouncyCastle
+        // AES of .NET's of one block: of DTLS 1.3's record number mask, of every record; CBC of more, and the other ciphers,
+        // of BouncyCastle
         public override ITlsBlockCipher CreateBlockCipher(TlsBlockCipherAlgorithm algorithm, ReadOnlySpan<byte> key)
-#if NETCOREAPP
             => algorithm == TlsBlockCipherAlgorithm.Aes ? new NetAesBlockCipher(key) : base.CreateBlockCipher(algorithm, key);
-#else
-            => base.CreateBlockCipher(algorithm, key);
-#endif
 
-        public override ITlsHash CreateHash(TlsHashAlgorithm hash)
-#if NETCOREAPP
-            => new NetHash(hash, default, hmac: false);
-#else
-            => base.CreateHash(hash);
-#endif
+        public override ITlsHash CreateHash(TlsHashAlgorithm hash) => new NetHash(hash, default, hmac: false);
 
-        public override ITlsHash CreateHmac(TlsHashAlgorithm hash, ReadOnlySpan<byte> key)
-#if NETCOREAPP
-            => new NetHash(hash, key, hmac: true);
-#else
-            => base.CreateHmac(hash, key);
-#endif
+        public override ITlsHash CreateHmac(TlsHashAlgorithm hash, ReadOnlySpan<byte> key) => new NetHash(hash, key, hmac: true);
 
         // RSA (PKCS#1 v1.5, PSS of rsaEncryption keys) and ECDSA of .NET on .NET 8+; the rest of BouncyCastle
         public override bool Verify(ushort scheme, byte[] subjectPublicKeyInfo, byte[] content, byte[] signature)
@@ -246,6 +232,9 @@ namespace SharpDTLS
 #endif
 
 #if !NETCOREAPP
+        // IEEE P1363 r || s, as .NET Framework signs: a DER SEQUENCE of the two INTEGERs, as TLS has it
+        private static byte[] Der(byte[] rs) => DerSignature(rs.AsSpan(0, rs.Length / 2), rs.AsSpan(rs.Length / 2));
+
         // SEQUENCE { INTEGER r, INTEGER s }, of r and s unsigned big-endian (lengths under 128 bytes: up to P-521)
         private static byte[] DerSignature(ReadOnlySpan<byte> r, ReadOnlySpan<byte> s)
         {
