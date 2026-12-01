@@ -96,7 +96,9 @@ namespace SharpDTLS
         }
     }
 
-    /// <summary>.NET's hashes and HMACs.</summary>
+#endif
+
+    /// <summary>.NET's hashes and HMACs, of every target: of .NET Framework and .NET Standard, of arrays.</summary>
     internal sealed class NetHash : ITlsHash, IDisposable
     {
         private readonly IncrementalHash _hash;
@@ -112,14 +114,45 @@ namespace SharpDTLS
                 TlsHashAlgorithm.Sha512 => HashAlgorithmName.SHA512,
                 _ => throw new ArgumentOutOfRangeException(nameof(hash)),
             };
+            HashLength = hash switch
+            {
+                TlsHashAlgorithm.Md5 => 16,
+                TlsHashAlgorithm.Sha1 => 20,
+                TlsHashAlgorithm.Sha256 => 32,
+                TlsHashAlgorithm.Sha384 => 48,
+                _ => 64,
+            };
+#if NETCOREAPP
             _hash = hmac ? IncrementalHash.CreateHMAC(name, key) : IncrementalHash.CreateHash(name);
+#else
+            _hash = hmac ? IncrementalHash.CreateHMAC(name, key.ToArray()) : IncrementalHash.CreateHash(name);
+#endif
         }
 
-        public int HashLength => _hash.HashLengthInBytes;
+        public int HashLength { get; }
 
+#if NETCOREAPP
         public void Append(ReadOnlySpan<byte> data) => _hash.AppendData(data);
 
         public void Finish(Span<byte> destination) => _hash.GetHashAndReset(destination);
+#else
+        // of IncrementalHash of arrays alone
+        public void Append(ReadOnlySpan<byte> data)
+        {
+            byte[] buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(Math.Max(1, data.Length));
+            try
+            {
+                data.CopyTo(buffer);
+                _hash.AppendData(buffer, 0, data.Length);
+            }
+            finally
+            {
+                System.Buffers.ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+
+        public void Finish(Span<byte> destination) => _hash.GetHashAndReset().CopyTo(destination);
+#endif
 
         public void Dispose() => _hash.Dispose();
     }
@@ -175,5 +208,4 @@ namespace SharpDTLS
             _aes.Dispose();
         }
     }
-#endif
 }
