@@ -3,15 +3,15 @@
 What SharpDTLS exposes is written down, and a removal from it does not build until it is written down too, an addition warns until it is. Two checks do this, both on every `dotnet build` of the library:
 
 - **The API files.** `PublicAPI.Shipped.txt` and `PublicAPI.Unshipped.txt` in `src/SharpDTLS` list
-  every public type and member that all three target frameworks share. What only some of them offer
+  every public type and member that all four target frameworks share. What only some of them offer
   is in `src/SharpDTLS/PublicAPI/<framework>/`: the `Span` and `Memory` overrides of `TlsStream` that
   net10.0 and net11.0 have and netstandard2.0's `Stream` does not. Shipped is the API as released;
   Unshipped is what changed since. A public symbol missing from them is a warning, RS0016, until it is
   listed - an addition breaks no one - and a listed one that is gone fails the build with RS0017.
 - **Package validation.** The package being built is checked for its target frameworks agreeing
-  with one another: what netstandard2.0 offers, net10.0 and net11.0 have to offer too. Once SharpDTLS
-  has a release, it is compared with that release as well, and every binary or source breaking
-  change fails the build with a CP error.
+  with one another: what netstandard2.0 offers, net472, net10.0 and net11.0 have to offer too. It is
+  compared with the last release as well (`PackageValidationBaselineVersion` in `SharpDTLS.csproj`,
+  0.0.2 now), and every binary or source breaking change fails the build with a CP error.
 
 ## Adding to the API
 
@@ -36,7 +36,7 @@ records the removal; a member whose signature changed is a removal of the old li
 of the new one.
 
 If package validation then reports a CP error, the change breaks code built against another
-framework or, once there is one, the last release. When that is intended, record it:
+framework or the last release. When that is intended, record it:
 
 ```
 dotnet build src/SharpDTLS/SharpDTLS.csproj -c Release -p:ApiCompatGenerateSuppressionFile=true
@@ -55,3 +55,17 @@ rebuild and validates whatever binaries are already in `bin`.
 2. Once the release is on nuget.org, set `PackageValidationBaselineVersion` in `SharpDTLS.csproj`
    to it (the first release adds the property), and delete or regenerate
    `CompatibilitySuppressions.xml` if there is one.
+
+## What is recorded now
+
+Against 0.0.2, `src/SharpDTLS/CompatibilitySuppressions.xml` records what 0.1.0 changes, the breaks
+[doc/migration-0.0.2.md](migration-0.0.2.md) describes, each once for each target framework 0.0.2 and
+0.1.0 share: netstandard2.0, net472 and net10.0. 0.0.2's net8.0 is left out of the comparison, as
+net8.0 is no longer a target.
+
+- BouncyCastle's types are gone from the API: the constructors of `DtlsServer` and `TlsServer`, the
+  certificates and keys of `TlsClientBase`, `TlsServerBase` and `TlsConnectionBase`, the certificate
+  and OCSP validators, `SrpVerifier` and `PwdCredential` take and give .NET's types or `byte[]`;
+  `CertificateCredentials` and `ServerCredentials` are gone.
+- `SendApplicationData` and the transports' `Send` take spans, and received data is handed over as
+  spans, not as `DtlsDataReceivedEventArgs` and `TlsDataReceivedEventArgs`.
