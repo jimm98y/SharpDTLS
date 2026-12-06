@@ -26,9 +26,11 @@ namespace SharpDTLS.Tests
             public int Records;
             public Func<bool, byte[], byte[]> Edit;
 
-            // The inspector sees every connection of the process: other tests' may still be retransmitting. Once the
-            // helpers name this test's connections, only theirs (and the stateless server's, of no connection) count.
+            // The inspector sees every connection of the process: other tests' may still be retransmitting, or a TLS 1.3
+            // server still sending its NewSessionTicket. Once the helpers claim the recorder, only the connections they
+            // name (and the stateless server's, of no connection) count - from before they make any, not from the first.
             public readonly HashSet<TlsConnectionBase> Ours = new();
+            public bool Claimed;
 
             public void Own(TlsConnectionBase connection)
             {
@@ -37,7 +39,7 @@ namespace SharpDTLS.Tests
 
             private bool Mine(TlsConnectionBase connection)
             {
-                lock (this) return connection == null || Ours.Count == 0 || Ours.Contains(connection);
+                lock (this) return connection == null || (!Claimed && Ours.Count == 0) || Ours.Contains(connection);
             }
 
             public override byte[] OnHandshakeSending(TlsConnectionBase connection, bool isClient, int messageSeq, byte[] message)
@@ -126,6 +128,7 @@ namespace SharpDTLS.Tests
 
         private static Exception DtlsHandshake(ushort version)
         {
+            Claim();
             using var serverTransport = new ServerTransport(new IPEndPoint(IPAddress.Loopback, 0));
             var server = new DtlsServer(serverTransport);
             using var clientTransport = new ClientTransport(new IPEndPoint(IPAddress.Loopback, serverTransport.LocalEndpoint.Port));
@@ -143,6 +146,12 @@ namespace SharpDTLS.Tests
             return error;
         }
 
+        private static void Claim()
+        {
+            if (TlsInspector.Current is Recorder recorder)
+                lock (recorder) recorder.Claimed = true;
+        }
+
         private static void Own(params TlsConnectionBase[] connections)
         {
             if (TlsInspector.Current is Recorder recorder)
@@ -154,6 +163,7 @@ namespace SharpDTLS.Tests
 
         private static Exception TlsHandshake(ushort version, Action<TlsServer> configure, out TlsConnectionBase clientConnection)
         {
+            Claim();
             using var server = new TlsServer();
             configure?.Invoke(server);
             server.Start(new IPEndPoint(IPAddress.Loopback, 0));
